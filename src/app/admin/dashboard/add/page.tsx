@@ -9,6 +9,7 @@ import dynamic from "next/dynamic";
 import { supabase } from "@/lib/supabase";
 import { notifyShipmentCreated } from "@/app/actions/email";
 import { geocodeLocationQuery } from "@/lib/geocoding";
+import { Shipment } from "@/types";
 
 const MapPicker = dynamic(() => import("@/components/MapPicker"), { ssr: false });
 
@@ -107,14 +108,20 @@ export default function AddShipment() {
 
             if (sbError) {
                 console.warn("Supabase insert warning, trying upsert:", sbError);
-                await supabase.from('shipments').upsert([newShipment], { onConflict: 'tracking_number' });
+                const { error: upsertError } = await supabase
+                    .from('shipments')
+                    .upsert([newShipment], { onConflict: 'tracking_number' });
+
+                if (upsertError) {
+                    throw new Error(`Shipment could not be saved: ${upsertError.message}`);
+                }
             }
 
             // Always ensure local cache storage copy exists
             const existingRaw = localStorage.getItem("transglologistics_shipments");
-            const existing: any[] = existingRaw ? JSON.parse(existingRaw) : [];
+            const existing: Shipment[] = existingRaw ? JSON.parse(existingRaw) : [];
             const shipmentToStore = (insertedData && insertedData[0]) ? insertedData[0] : newShipment;
-            const filtered = existing.filter((s: any) => s.tracking_number !== cleanTrackingNumber);
+            const filtered = existing.filter(s => s.tracking_number !== cleanTrackingNumber);
             filtered.unshift(shipmentToStore);
             localStorage.setItem("transglologistics_shipments", JSON.stringify(filtered));
 
@@ -135,15 +142,9 @@ export default function AddShipment() {
             }
 
             router.push("/admin/dashboard/shipments");
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Shipment Registration Error:", err);
-            // Fallback save to ensure administrative workflow is uninterrupted
-            const existingRaw = localStorage.getItem("transglologistics_shipments");
-            const existing: any[] = existingRaw ? JSON.parse(existingRaw) : [];
-            const filtered = existing.filter((s: any) => s.tracking_number !== cleanTrackingNumber);
-            filtered.unshift(newShipment);
-            localStorage.setItem("transglologistics_shipments", JSON.stringify(filtered));
-            router.push("/admin/dashboard/shipments");
+            setError(err instanceof Error ? err.message : "Shipment could not be saved. Please try again.");
         } finally {
             setIsSaving(false);
         }
@@ -176,11 +177,16 @@ export default function AddShipment() {
                     {/* Tracking ID Header */}
                     <div className="flex flex-wrap gap-8 justify-between items-center pb-10 border-b border-slate-100 relative z-10">
                         <div className="space-y-2">
-                            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">GENERATED TRACKING NUMBER</p>
+                            <label htmlFor="tracking-number" className="text-xs font-bold text-slate-400 uppercase tracking-wider">TRACKING NUMBER</label>
                             <div className="flex items-center gap-4">
-                                <h2 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tight">
-                                    {formData.tracking_number}
-                                </h2>
+                                <input
+                                    id="tracking-number"
+                                    type="text"
+                                    required
+                                    value={formData.tracking_number}
+                                    onChange={(e) => setFormData({ ...formData, tracking_number: e.target.value.toUpperCase() })}
+                                    className="w-64 max-w-full bg-transparent border-b border-transparent focus:border-primary outline-none text-2xl md:text-3xl font-black text-slate-900 tracking-tight"
+                                />
                                 <button
                                     type="button"
                                     onClick={handleCopy}
